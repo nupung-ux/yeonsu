@@ -122,6 +122,13 @@
   table.reg td.wrap{white-space:normal;overflow-wrap:anywhere}
   table.reg .f-period{min-width:150px} table.reg .f-course{min-width:280px} table.reg .f-number{min-width:190px}
   table.reg td.empty{background:#fff3f1}
+  table.reg td .ent+.ent{border-top:1px dashed var(--line);margin-top:3px;padding-top:3px}
+  .entry{border:1px solid var(--line);border-radius:12px;padding:10px 12px 12px;display:grid;gap:10px;background:#fbfcfd}
+  .entry{grid-template-columns:1fr 1fr} .entry>.entry-head{grid-column:1/-1;order:-2} .entry>label:has([data-v=course]){grid-column:1/-1;order:-1}
+  @media (max-width:520px){.entry{grid-template-columns:1fr}}
+  .entry-head{display:flex;align-items:center;justify-content:space-between;font-weight:700;font-size:.9rem;color:var(--sub)}
+  .entry-head button{padding:2px 9px;font-size:.82rem}
+  #entry-add{justify-self:start}
   .mine .cols{grid-template-columns:1fr}
   .missing{grid-column:1/-1;color:var(--warn);font-size:.84rem;font-weight:700}
   .aibox{border:1.5px dashed #b9a6e6;background:#f7f3fe;border-radius:12px;padding:12px 14px}
@@ -380,8 +387,10 @@ const linkify = text => esc(text).replace(/https?:\/\/[^\s<]+/g, m => { const ta
 const fieldsOf = t => isOnline(t) ? FIELDS.filter(f => (t.fields || []).includes(f.key)) : [];
 const isPast = t => !!t.due && t.due < today();
 /* 기록은 했지만 비워 둔 칸(항목 key 목록). 전자서명이 필요한데 없으면 'sign' */
+/* 한 사람의 기록 목록. 첫 번째는 values, 추가로 등록한 연수는 more 에 들어 있다 */
+const entriesOf = rec => rec ? [rec.values || {}, ...(Array.isArray(rec.more) ? rec.more : [])] : [];
 const missOf = (t, rec) => [
-  ...fieldsOf(t).filter(f => !String(rec?.values?.[f.key] ?? '').trim()).map(f => f.key),
+  ...fieldsOf(t).filter(f => entriesOf(rec).some(v => !String(v?.[f.key] ?? '').trim()) || !entriesOf(rec).length).map(f => f.key),
   ...(t.needSign && !okImg(rec?.sign) ? ['sign'] : [])];
 const fieldLabel = k => k === 'sign' ? '전자서명' : (FIELDS.find(f => f.key === k) || {}).label || k;
 
@@ -821,7 +830,7 @@ function paintRows(force){
     if(q && !norm(name + r.role).includes(q)) return;
     items.push({ group: r.group, html: `<tr data-row="${esc(r.id)}" tabindex="0" class="${rec ? 'done' : ''}">
       <td class="c-no">${i + 1}</td><td class="c-role">${esc(r.role)}</td><td class="nm">${esc(name)}</td>
-      ${fields.map(f => `<td class="wrap f-${f.key}${miss.includes(f.key) ? ' empty' : ''}">${esc(rec?.values?.[f.key] ?? '')}</td>`).join('')}
+      ${fields.map(f => `<td class="wrap f-${f.key}${miss.includes(f.key) ? ' empty' : ''}">${entriesOf(rec).map(v => `<div class="ent">${esc(v?.[f.key] ?? '') || '&nbsp;'}</div>`).join('')}</td>`).join('')}
       ${t.needSign ? `<td class="sg${miss.includes('sign') ? ' empty' : ''}">${rec && okImg(rec.sign) ? `<img src="${rec.sign}" alt="서명 완료">` : ''}</td>` : ''}
       <td class="c-st">${!rec ? `<span class="badge sign">${isOnline(t) ? '입력하기' : '서명하기'}</span>`
         : miss.length ? `<span class="badge warn" title="미입력: ${esc(miss.map(fieldLabel).join(', '))}">미입력 ${miss.length}칸</span>` : '<span class="badge ok">완료</span>'}</td></tr>` });
@@ -857,7 +866,7 @@ function openEntry(row, prefill){
         <label class="f">구분 <select name="group">${groups.map(g => `<option>${esc(g)}</option>`).join('')}</select></label>
         <label class="f">직위/담당 <input type="text" name="role" placeholder="예: 3-2, 조리원"></label></div>` : ''}
       <label class="f">성명<span class="req">*</span> <input type="text" name="name" required autocomplete="off" value="${esc(row ? nameOf(row) : '')}"></label>
-      ${prefill ? '<p class="ainote">AI가 이수증에서 읽어 채운 내용입니다. 맞는지 확인한 뒤 저장해 주세요.</p>' : ''}
+      ${prefill ? `<p class="ainote">AI가 이수증에서 읽어 채운 내용입니다.${rec && entriesOf(rec).some(v => AI_KEYS.some(k => v?.[k])) ? ' 이미 기록이 있어서 새 연수 칸에 넣었습니다.' : ''} 맞는지 확인한 뒤 저장해 주세요.</p>` : ''}
       ${!prefill && fields.some(f => AI_KEYS.includes(f.key)) ? `<div class="aibox" id="aibox">
         <b>AI로 이수증 읽어 자동 입력</b>
         <p class="muted small">이수증 파일(사진, PDF)을 고르거나 끌어다 놓으세요. 캡처한 화면은 이 창에서 Ctrl+V로 붙여넣으면 됩니다. 넣은 이수증은 저장되지 않고 읽은 뒤 바로 버려집니다.</p>
@@ -865,9 +874,8 @@ function openEntry(row, prefill){
         <input type="file" class="ai-file" accept="image/*,application/pdf" hidden>
         <p class="ai-status small" hidden></p>
       </div>` : ''}
-      ${fields.map(f => f.options
-        ? `<label class="f">${f.label} <select name="v_${f.key}">${f.options.map(o => `<option ${(rec?.values?.[f.key] ?? f.options[0]) === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>`
-        : `<label class="f">${f.label} <input type="text" name="v_${f.key}" autocomplete="off" value="${esc(rec?.values?.[f.key] ?? '')}" placeholder="${esc(f.ph || '')}"></label>`).join('')}
+      ${fields.length ? `<div class="stack" id="entries"></div>
+      <button type="button" id="entry-add">＋ 같은 주제의 연수 추가 등록</button>` : ''}
       ${t.needSign ? `<div>
         <label class="f" style="margin-bottom:6px">서명<span class="req">*</span></label>
         ${rec && okImg(rec.sign) ? `<div class="cursign"><img src="${rec.sign}" alt="현재 서명">등록된 서명입니다. 아래에 새로 서명하면 바뀝니다.</div>` : ''}
@@ -888,8 +896,31 @@ function openEntry(row, prefill){
   const pad = t.needSign ? setupPad($('#pad'), $('#hint')) : null;
   if(pad) $('#pad-clear').addEventListener('click', () => pad.clear());
   const showErr = m => { $err.textContent = m; $err.hidden = false; };
+  /* 연수 묶음(이수 기간, 연수명, 이수 번호 ...)을 그린다. 첫 묶음은 지울 수 없다 */
+  const box = $('#entries');
+  const entryHTML = v => `<div class="entry"><div class="entry-head"><span class="en"></span><button type="button" class="danger" data-rm-entry>이 연수 빼기</button></div>
+    ${fields.map(f => f.options
+      ? `<label class="f">${f.label} <select data-v="${f.key}">${f.options.map(o => `<option ${(v?.[f.key] || f.options[1] || f.options[0]) === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>`
+      : `<label class="f">${f.label} <input type="text" data-v="${f.key}" autocomplete="off" value="${esc(v?.[f.key] ?? '')}" placeholder="${esc(f.ph || '')}"></label>`).join('')}</div>`;
+  const renumber = () => { const all = box.querySelectorAll('.entry');
+    all.forEach((el, i) => { el.querySelector('.en').textContent = all.length > 1 ? `연수 ${i + 1}` : ''; el.querySelector('[data-rm-entry]').hidden = i === 0; }); };
+  const addEntry = v => { box.insertAdjacentHTML('beforeend', entryHTML(v)); renumber(); return box.lastElementChild; };
+  const isBlank = el => AI_KEYS.every(k => { const x = el.querySelector(`[data-v="${k}"]`); return !x || !x.value.trim(); });
+  /* AI가 읽은 내용을 넣을 묶음: 비어 있는 마지막 묶음, 없으면 새로 하나 만든다 */
+  form.fillEntry = data => {
+    const all = [...box.querySelectorAll('.entry')];
+    const el = all.length && isBlank(all[all.length - 1]) ? all[all.length - 1] : addEntry({});
+    const filled = [];
+    AI_KEYS.forEach(k => { const x = el.querySelector(`[data-v="${k}"]`), v = String(data[k] ?? '').trim(); if(x && v){ x.value = v; filled.push(fieldLabel(k)); } });
+    return { filled, added: all.indexOf(el) < 0 };
+  };
+  if(box){
+    (rec ? entriesOf(rec) : [{}]).forEach(v => addEntry(v));
+    $('#entry-add').addEventListener('click', () => { addEntry({}).querySelector('input,select').focus(); });
+    box.addEventListener('click', e => { const b = e.target.closest('[data-rm-entry]'); if(b){ b.closest('.entry').remove(); renumber(); } });
+  }
   if(prefill){
-    AI_KEYS.forEach(k => { const el = form.elements['v_' + k], v = String(prefill[k] ?? '').trim(); if(el && v) el.value = v; });
+    if(box) form.fillEntry(prefill);
     const nm = String(prefill.name ?? '').trim();
     if(nm && !form.elements.name.value.trim()) form.elements.name.value = nm;
   }
@@ -902,8 +933,12 @@ function openEntry(row, prefill){
     let sign = rec && okImg(rec.sign) ? rec.sign : '';
     if(pad && pad.hasInk()) sign = pad.toDataURL();
     if(t.needSign && !sign) return showErr('서명을 해 주세요.');
-    const values = {};
-    fields.forEach(f => { values[f.key] = form.elements['v_' + f.key].value.trim(); });
+    const list = box ? [...box.querySelectorAll('.entry')].map(el => {
+      const v = {}; fields.forEach(f => { const x = el.querySelector(`[data-v="${f.key}"]`); v[f.key] = x ? x.value.trim() : ''; }); return v;
+    }) : [{}];
+    /* 첫 묶음이 아닌데 완전히 비어 있는 묶음은 버린다 */
+    const kept = list.filter((v, i) => i === 0 || fields.some(f => !f.options && v[f.key]));
+    const values = kept[0] || {}, more = kept.slice(1);
     const btn = form.querySelector('[type=submit]'); btn.disabled = true; $err.hidden = true;
     try{
       let target = row;
@@ -911,8 +946,8 @@ function openEntry(row, prefill){
         target = { id: rid(), group: form.elements.group.value, role: form.elements.role.value.trim(), name };
         await updateDoc(doc(db, 'trainings', S.tid), { rows: arrayUnion(target) });
       }
-      await setDoc(doc(db, 'trainings', S.tid, 'records', target.id), { name, values, sign, uid, updatedAt: serverTimestamp() });
-      const miss = missOf(t, { values, sign });
+      await setDoc(doc(db, 'trainings', S.tid, 'records', target.id), { name, values, more, sign, uid, updatedAt: serverTimestamp() });
+      const miss = missOf(t, { values, more, sign });
       await updateDoc(doc(db, 'trainings', S.tid), { ['done.' + target.id]: name, ['miss.' + target.id]: miss.length ? miss : deleteField() });
       dlg.close(); toast(t.needSign ? '서명을 저장했습니다' : '저장했습니다');
     }catch(err){ console.error(err); showErr('저장하지 못했습니다. ' + errText(err)); btn.disabled = false; }
@@ -1134,13 +1169,12 @@ function wireCertBox(box, pasteTarget, onData, skip){
 /* 기록 창 안의 상자: 지금 열린 사람의 칸을 채운다 */
 function setupCertAI(form){
   wireCertBox($('#aibox'), form, (data, model, say) => {
-    const filled = [];
-    AI_KEYS.forEach(k => { const el = form.elements['v_' + k]; if(el && data[k]){ el.value = data[k]; filled.push(fieldLabel(k)); } });
+    const { filled, added } = form.fillEntry(data);
     const cur = form.elements.name.value.trim();
     let warn = '';
     if(data.name && !cur){ form.elements.name.value = data.name; filled.unshift('성명'); }
     else if(data.name && norm(data.name) !== norm(cur)) warn = `\n이수증의 이름은 「${data.name}」입니다. 본인 이수증이 맞는지 확인해 주세요.`;
-    if(filled.length) say(`채운 칸: ${filled.join(', ')}. 내용을 확인한 뒤 저장해 주세요. (${model})` + warn, warn ? 'bad' : 'good');
+    if(filled.length) say(`${added ? '새 연수 칸을 만들어 ' : ''}채운 칸: ${filled.join(', ')}. 내용을 확인한 뒤 저장해 주세요. (${model})` + warn, warn ? 'bad' : 'good');
     else say('이수증에서 해당하는 내용을 찾지 못했습니다. 직접 입력해 주세요.' + warn, 'bad');
   });
 }
@@ -1199,7 +1233,7 @@ function renderSheets(){
       <div class="infobox">${info.map((x, i) => `${i + 1}) ${x[0]}: ${esc(x[1] || '')}`).join('<br>')}</div>
       <table class="in"><thead><tr><th class="no" style="width:5%">연번</th><th style="width:10%">직위/담당</th><th style="width:9%">성명</th>${fields.map(f => `<th${PRINT_W[f.key] && !(f.key === 'number' && !fields.some(x => x.key === 'course')) ? ` style="width:${PRINT_W[f.key]}"` : ''}>${f.label}</th>`).join('')}${t.needSign ? '<th style="width:11%">서명</th>' : ''}</tr></thead>
       <tbody>${rows.map((r, i) => { const rec = S.recs[r.id];
-        return `<tr><td class="no">${i + 1}</td><td>${esc(r.role)}</td><td>${esc(nameOf(r))}</td>${fields.map(f => `<td>${esc(rec?.values?.[f.key] ?? '')}</td>`).join('')}${t.needSign ? `<td class="sg">${signImg(r, 6.6)}</td>` : ''}</tr>`; }).join('')}</tbody></table>
+        return `<tr><td class="no">${i + 1}</td><td>${esc(r.role)}</td><td>${esc(nameOf(r))}</td>${fields.map(f => `<td>${entriesOf(rec).map(v => esc(v?.[f.key] ?? '')).join('<br>')}</td>`).join('')}${t.needSign ? `<td class="sg">${signImg(r, 6.6)}</td>` : ''}</tr>`; }).join('')}</tbody></table>
     </td></tr></tbody></table></section>`;
     return;
   }
