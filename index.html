@@ -122,6 +122,18 @@
   table.reg td.wrap{white-space:normal;overflow-wrap:anywhere}
   table.reg .f-period{min-width:150px} table.reg .f-course{min-width:280px} table.reg .f-number{min-width:190px}
   table.reg td.empty{background:#fff3f1}
+  table.reg tbody tr.na{background:#f6f6f8} table.reg tbody tr.na td{color:var(--sub)}
+  .badge.na{background:#eceef3;color:#4a5361}
+  .stx{font-size:.82rem;font-weight:700;color:#4a5361}
+  .stseg{display:flex;flex-wrap:wrap;gap:6px}
+  .stseg label{border:1.5px solid var(--line);border-radius:10px;padding:7px 14px;font-weight:700;cursor:pointer;background:#fff}
+  .stseg input{position:absolute;opacity:0;pointer-events:none}
+  .stseg label:has(input:checked){border-color:var(--accent);background:#eaf1fc;color:var(--accent-dark)}
+  .stseg label:has(input:focus-visible){outline:3px solid #c9dcf7}
+  .reasons{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .reasons button{padding:5px 12px;font-size:.88rem}
+  .reasons button.on{border-color:var(--accent);background:#eaf1fc;color:var(--accent-dark)}
+  .reasons input{flex:1 1 160px;width:auto}
   table.reg td .ent+.ent{border-top:1px dashed var(--line);margin-top:3px;padding-top:3px}
   .entry{border:1px solid var(--line);border-radius:12px;padding:10px 12px 12px;display:grid;gap:10px;background:#fbfcfd}
   .entry{grid-template-columns:1fr 1fr} .entry>.entry-head{grid-column:1/-1;order:-2} .entry>label:has([data-v=course]){grid-column:1/-1;order:-1}
@@ -389,7 +401,11 @@ const isPast = t => !!t.due && t.due < today();
 /* 기록은 했지만 비워 둔 칸(항목 key 목록). 전자서명이 필요한데 없으면 'sign' */
 /* 한 사람의 기록 목록. 첫 번째는 values, 추가로 등록한 연수는 more 에 들어 있다 */
 const entriesOf = rec => rec ? [rec.values || {}, ...(Array.isArray(rec.more) ? rec.more : [])] : [];
-const missOf = (t, rec) => [
+/* 미이수, 미해당으로 표시한 기록 (rec.status). 사유(조퇴, 출장 등)는 rec.reason */
+/* 받침이 있으면 '으로', 없으면(또는 ㄹ 받침) '로' */
+const josaRo = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xAC00; if(c < 0 || c > 11171) return '(으)로'; const j = c % 28; return j === 0 || j === 8 ? '로' : '으로'; };
+const stText = rec => rec && rec.status ? rec.status + (rec.reason ? `(${rec.reason})` : '') : '';
+const missOf = (t, rec) => rec && rec.status ? [] : [
   ...fieldsOf(t).filter(f => entriesOf(rec).some(v => !String(v?.[f.key] ?? '').trim()) || !entriesOf(rec).length).map(f => f.key),
   ...(t.needSign && !okImg(rec?.sign) ? ['sign'] : [])];
 const fieldLabel = k => k === 'sign' ? '전자서명' : (FIELDS.find(f => f.key === k) || {}).label || k;
@@ -552,14 +568,15 @@ async function findMine(name){
     let hit = false;
     (t.rows || []).forEach(r => {
       const rec = r.id in t.done;
-      if(norm(r.name) === q || (rec && norm(t.done[r.id]) === q)){ hit = true; (rec ? done : todo).push({ t, r, miss: rec ? ((t.miss || {})[r.id] || []) : [] }); }
+      if(norm(r.name) === q || (rec && norm(t.done[r.id]) === q)){ hit = true; (rec ? done : todo).push({ t, r, miss: rec ? ((t.miss || {})[r.id] || []) : [], st: rec ? ((t.st || {})[r.id] || '') : '' }); }
     });
     if(!hit) unknown.push(t);
   });
   done.sort((a, b) => (b.miss.length ? 1 : 0) - (a.miss.length ? 1 : 0));
   const partial = done.filter(x => x.miss.length).length;
-  const item = ({ t, r, miss }) => `<li><a class="mrow ${isOnline(t) ? 'on' : 'off'}" href="#t/${esc(t.id)}/${esc(r.id)}" title="${esc([t.title, r.role].filter(Boolean).join(' / '))}">
+  const item = ({ t, r, miss, st }) => `<li><a class="mrow ${isOnline(t) ? 'on' : 'off'}" href="#t/${esc(t.id)}/${esc(r.id)}" title="${esc([t.title, r.role].filter(Boolean).join(' / '))}">
       <span class="mt">${esc(t.title)}</span>
+      ${st ? `<span class="badge na" title="${esc(st)}">${esc(st.replace(/\(.*$/, ''))}</span>` : ''}
       ${miss.length ? `<span class="badge warn" title="아직 입력하지 않은 칸: ${esc(miss.map(fieldLabel).join(', '))}">미입력 ${miss.length}칸</span>` : ''}
       <span class="badge ${isOnline(t) ? 'on' : 'off'}">${isOnline(t) ? '온라인' : '대면'}</span></a></li>`;
   const blank = unknown.filter(t => (t.rows || []).some(r => !r.name && !(r.id in t.done)));
@@ -691,11 +708,11 @@ function syncDone(){
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async () => {
     if(!S.t || !S.tid) return;
-    const want = {}, wantMiss = {};
-    Object.keys(S.recs).sort().forEach(k => { want[k] = S.recs[k].name || ''; const m = missOf(S.t, S.recs[k]); if(m.length) wantMiss[k] = m; });
+    const want = {}, wantMiss = {}, wantSt = {};
+    Object.keys(S.recs).sort().forEach(k => { want[k] = S.recs[k].name || ''; const m = missOf(S.t, S.recs[k]); if(m.length) wantMiss[k] = m; if(S.recs[k].status) wantSt[k] = stText(S.recs[k]); });
     const sorted = o => { const x = {}; Object.keys(o || {}).sort().forEach(k => { x[k] = o[k]; }); return JSON.stringify(x); };
-    if(S.t.done && sorted(S.t.done) === sorted(want) && sorted(S.t.miss) === sorted(wantMiss)) return;
-    try{ await updateDoc(doc(db, 'trainings', S.tid), { done: want, miss: wantMiss }); }catch(e){ console.error(e); }
+    if(S.t.done && sorted(S.t.done) === sorted(want) && sorted(S.t.miss) === sorted(wantMiss) && sorted(S.t.st) === sorted(wantSt)) return;
+    try{ await updateDoc(doc(db, 'trainings', S.tid), { done: want, miss: wantMiss, st: wantSt }); }catch(e){ console.error(e); }
   }, 1500);
 }
 async function viewTraining(id, openRow){
@@ -819,20 +836,23 @@ function paintRows(force){
   const q = norm($('#q').value), todo = $('#only-todo').checked;
   const span = 4 + fields.length + (t.needSign ? 1 : 0);
   const head = `<thead><tr><th class="c-no">연번</th><th>직위/담당</th><th>성명</th>${fields.map(f => `<th class="f-${f.key}">${f.label}</th>`).join('')}${t.needSign ? '<th>서명</th>' : ''}<th class="c-st"></th></tr></thead>`;
-  let done = 0, part = 0;
+  let done = 0, part = 0, na = 0;
   const items = [];
   t.rows.forEach((r, i) => {
     const rec = S.recs[r.id]; if(rec) done++;
+    if(rec && rec.status) na++;
     const miss = rec ? missOf(t, rec) : [];
     if(miss.length) part++;
     const name = nameOf(r);
     if(todo && rec) return;
     if(q && !norm(name + r.role).includes(q)) return;
-    items.push({ group: r.group, html: `<tr data-row="${esc(r.id)}" tabindex="0" class="${rec ? 'done' : ''}">
+    const st = stText(rec);
+    items.push({ group: r.group, html: `<tr data-row="${esc(r.id)}" tabindex="0" class="${rec ? 'done' : ''}${st ? ' na' : ''}">
       <td class="c-no">${i + 1}</td><td class="c-role">${esc(r.role)}</td><td class="nm">${esc(name)}</td>
       ${fields.map(f => `<td class="wrap f-${f.key}${miss.includes(f.key) ? ' empty' : ''}">${entriesOf(rec).map(v => `<div class="ent">${esc(v?.[f.key] ?? '') || '&nbsp;'}</div>`).join('')}</td>`).join('')}
-      ${t.needSign ? `<td class="sg${miss.includes('sign') ? ' empty' : ''}">${rec && okImg(rec.sign) ? `<img src="${rec.sign}" alt="서명 완료">` : ''}</td>` : ''}
+      ${t.needSign ? `<td class="sg${miss.includes('sign') ? ' empty' : ''}">${st ? `<span class="stx">${esc(rec.reason || rec.status)}</span>` : rec && okImg(rec.sign) ? `<img src="${rec.sign}" alt="서명 완료">` : ''}</td>` : ''}
       <td class="c-st">${!rec ? `<span class="badge sign">${isOnline(t) ? '입력하기' : '서명하기'}</span>`
+        : st ? `<span class="badge na">${esc(st)}</span>`
         : miss.length ? `<span class="badge warn" title="미입력: ${esc(miss.map(fieldLabel).join(', '))}">미입력 ${miss.length}칸</span>` : '<span class="badge ok">완료</span>'}</td></tr>` });
   });
   const table = list => {
@@ -845,7 +865,7 @@ function paintRows(force){
   };
   if(!items.length) mount.innerHTML = `<p class="empty" style="border:1px solid var(--line);border-radius:10px;margin:0">${t.rows.length ? '조건에 맞는 사람이 없습니다.' : '명단이 비어 있습니다. 아래 버튼으로 사람을 추가해 주세요.'}</p>`;
   else mount.innerHTML = splitTables(items, isOnline(t) ? 1 : colCount(mount, 3), table);   /* 대면 연수 서명 명단은 좌우로 나눈다 */
-  $('#count').textContent = `기록 ${done}/${t.rows.length}` + (part ? ` (일부 미입력 ${part}명)` : '');
+  $('#count').textContent = `기록 ${done}/${t.rows.length}` + [na ? `미이수 또는 미해당 ${na}명` : '', part ? `일부 미입력 ${part}명` : ''].filter(Boolean).map(x => ` (${x})`).join('');
   renderSheets();
 }
 
@@ -866,6 +886,16 @@ function openEntry(row, prefill){
         <label class="f">구분 <select name="group">${groups.map(g => `<option>${esc(g)}</option>`).join('')}</select></label>
         <label class="f">직위/담당 <input type="text" name="role" placeholder="예: 3-2, 조리원"></label></div>` : ''}
       <label class="f">성명<span class="req">*</span> <input type="text" name="name" required autocomplete="off" value="${esc(row ? nameOf(row) : '')}"></label>
+      <div class="stseg" role="radiogroup" aria-label="이수 여부">
+        ${(isOnline(t) ? [['', '이수'], ['미이수', '미이수'], ['미해당', '미해당']] : [['', '참석 (서명)'], ['미이수', '미이수 (불참)']]).map(([v, l]) =>
+          `<label><input type="radio" name="status" value="${v}" ${((rec && rec.status) || '') === v ? 'checked' : ''}>${l}</label>`).join('')}
+      </div>
+      <div class="stack" id="st-part" hidden>
+        <label class="f" style="margin-bottom:-4px">사유 <span class="muted" style="font-weight:400">(고르거나 직접 적어 주세요)</span></label>
+        <div class="reasons">${(isOnline(t) ? ['대상 아님', '휴직', '전입 예정'] : ['조퇴', '출장', '연가', '병가', '공가']).map(x => `<button type="button" data-reason="${x}">${x}</button>`).join('')}
+          <input type="text" name="reason" autocomplete="off" placeholder="직접 입력" value="${esc((rec && rec.reason) || '')}" aria-label="사유"></div>
+      </div>
+      <div class="stack" id="ok-part">
       ${prefill ? `<p class="ainote">AI가 이수증에서 읽어 채운 내용입니다.${rec && entriesOf(rec).some(v => AI_KEYS.some(k => v?.[k])) ? ' 이미 기록이 있어서 새 연수 칸에 넣었습니다.' : ''} 맞는지 확인한 뒤 저장해 주세요.</p>` : ''}
       ${!prefill && fields.some(f => AI_KEYS.includes(f.key)) ? `<div class="aibox" id="aibox">
         <b>AI로 이수증 읽어 자동 입력</b>
@@ -882,6 +912,7 @@ function openEntry(row, prefill){
         <div class="padwrap"><canvas id="pad"></canvas><span class="hint" id="hint">이 칸 안에 서명해 주세요</span></div>
         <button type="button" id="pad-clear" style="margin-top:8px;padding:5px 10px;font-size:.85rem">서명 지우기</button>
       </div>` : ''}
+      </div>
     </div>
     <p class="err" id="eerr" hidden></p>
     <div class="dbtns">
@@ -893,8 +924,20 @@ function openEntry(row, prefill){
   </form>`;
   dlg.showModal();
   const form = $('#eform'), $err = $('#eerr');
-  const pad = t.needSign ? setupPad($('#pad'), $('#hint')) : null;
-  if(pad) $('#pad-clear').addEventListener('click', () => pad.clear());
+  /* 이수 여부: 미이수, 미해당을 고르면 입력 칸과 서명 칸을 숨기고 사유 칸을 보여 준다 */
+  let pad = null;
+  const statusOf = () => (form.querySelector('[name=status]:checked') || {}).value || '';
+  const syncStatus = () => {
+    const st = statusOf();
+    $('#st-part').hidden = !st; $('#ok-part').hidden = !!st;
+    if(!st && t.needSign && !pad){ pad = setupPad($('#pad'), $('#hint')); $('#pad-clear').addEventListener('click', () => pad.clear()); }
+    form.querySelector('[type=submit]').textContent = st ? `${st}${josaRo(st)} 저장` : (t.needSign ? '서명 저장' : '저장');
+  };
+  const markReason = () => { const v = form.elements.reason.value.trim(); form.querySelectorAll('[data-reason]').forEach(b => b.classList.toggle('on', b.dataset.reason === v)); };
+  form.addEventListener('change', e => { if(e.target.name === 'status') syncStatus(); });
+  form.querySelectorAll('[data-reason]').forEach(b => b.addEventListener('click', () => { form.elements.reason.value = b.dataset.reason; markReason(); }));
+  form.elements.reason.addEventListener('input', markReason);
+  syncStatus(); markReason();
   const showErr = m => { $err.textContent = m; $err.hidden = false; };
   /* 연수 묶음(이수 기간, 연수명, 이수 번호 ...)을 그린다. 첫 묶음은 지울 수 없다 */
   const box = $('#entries');
@@ -930,15 +973,18 @@ function openEntry(row, prefill){
     e.preventDefault();
     const name = form.elements.name.value.trim();
     if(!name) return showErr('성명을 입력해 주세요.');
+    const status = statusOf(), reason = status ? form.elements.reason.value.trim() : '';
     let sign = rec && okImg(rec.sign) ? rec.sign : '';
     if(pad && pad.hasInk()) sign = pad.toDataURL();
-    if(t.needSign && !sign) return showErr('서명을 해 주세요.');
+    if(t.needSign && !sign && !status) return showErr('서명을 해 주세요.');
+    if(status) sign = '';
     const list = box ? [...box.querySelectorAll('.entry')].map(el => {
       const v = {}; fields.forEach(f => { const x = el.querySelector(`[data-v="${f.key}"]`); v[f.key] = x ? x.value.trim() : ''; }); return v;
     }) : [{}];
     /* 첫 묶음이 아닌데 완전히 비어 있는 묶음은 버린다 */
     const kept = list.filter((v, i) => i === 0 || fields.some(f => !f.options && v[f.key]));
-    const values = kept[0] || {}, more = kept.slice(1);
+    let values = kept[0] || {}, more = kept.slice(1);
+    if(status){ values = {}; more = []; }
     const btn = form.querySelector('[type=submit]'); btn.disabled = true; $err.hidden = true;
     try{
       let target = row;
@@ -946,17 +992,17 @@ function openEntry(row, prefill){
         target = { id: rid(), group: form.elements.group.value, role: form.elements.role.value.trim(), name };
         await updateDoc(doc(db, 'trainings', S.tid), { rows: arrayUnion(target) });
       }
-      await setDoc(doc(db, 'trainings', S.tid, 'records', target.id), { name, values, more, sign, uid, updatedAt: serverTimestamp() });
-      const miss = missOf(t, { values, more, sign });
-      await updateDoc(doc(db, 'trainings', S.tid), { ['done.' + target.id]: name, ['miss.' + target.id]: miss.length ? miss : deleteField() });
-      dlg.close(); toast(t.needSign ? '서명을 저장했습니다' : '저장했습니다');
+      await setDoc(doc(db, 'trainings', S.tid, 'records', target.id), { name, values, more, sign, status, reason, uid, updatedAt: serverTimestamp() });
+      const miss = missOf(t, { values, more, sign, status });
+      await updateDoc(doc(db, 'trainings', S.tid), { ['done.' + target.id]: name, ['miss.' + target.id]: miss.length ? miss : deleteField(), ['st.' + target.id]: status ? stText({ status, reason }) : deleteField() });
+      dlg.close(); toast(status ? `${status}${josaRo(status)} 저장했습니다` : t.needSign ? '서명을 저장했습니다' : '저장했습니다');
     }catch(err){ console.error(err); showErr('저장하지 못했습니다. ' + errText(err)); btn.disabled = false; }
   });
   const $clear = $('#e-clear'), $remove = $('#e-remove');
   if($clear) $clear.addEventListener('click', async () => {
     if(!confirm(`${nameOf(row) || row.role}의 기록${t.needSign ? '과 서명' : ''}을 지울까요?`)) return;
     try{ await deleteDoc(doc(db, 'trainings', S.tid, 'records', row.id));
-      await updateDoc(doc(db, 'trainings', S.tid), { ['done.' + row.id]: deleteField(), ['miss.' + row.id]: deleteField() });
+      await updateDoc(doc(db, 'trainings', S.tid), { ['done.' + row.id]: deleteField(), ['miss.' + row.id]: deleteField(), ['st.' + row.id]: deleteField() });
       dlg.close(); toast('지웠습니다'); }catch(err){ fail(err, '지우기'); }
   });
   if($remove) $remove.addEventListener('click', async () => {
@@ -1233,7 +1279,9 @@ function renderSheets(){
       <div class="infobox">${info.map((x, i) => `${i + 1}) ${x[0]}: ${esc(x[1] || '')}`).join('<br>')}</div>
       <table class="in"><thead><tr><th class="no" style="width:5%">연번</th><th style="width:10%">직위/담당</th><th style="width:9%">성명</th>${fields.map(f => `<th${PRINT_W[f.key] && !(f.key === 'number' && !fields.some(x => x.key === 'course')) ? ` style="width:${PRINT_W[f.key]}"` : ''}>${f.label}</th>`).join('')}${t.needSign ? '<th style="width:11%">서명</th>' : ''}</tr></thead>
       <tbody>${rows.map((r, i) => { const rec = S.recs[r.id];
-        return `<tr><td class="no">${i + 1}</td><td>${esc(r.role)}</td><td>${esc(nameOf(r))}</td>${fields.map(f => `<td>${entriesOf(rec).map(v => esc(v?.[f.key] ?? '')).join('<br>')}</td>`).join('')}${t.needSign ? `<td class="sg">${signImg(r, 6.6)}</td>` : ''}</tr>`; }).join('')}</tbody></table>
+        const st = stText(rec);
+        const mid = st ? (fields.length ? `<td colspan="${fields.length}">${esc(st)}</td>` : '') : fields.map(f => `<td>${entriesOf(rec).map(v => esc(v?.[f.key] ?? '')).join('<br>')}</td>`).join('');
+        return `<tr><td class="no">${i + 1}</td><td>${esc(r.role)}</td><td>${esc(nameOf(r))}</td>${mid}${t.needSign ? `<td class="sg">${st && !fields.length ? esc(st) : signImg(r, 6.6)}</td>` : ''}</tr>`; }).join('')}</tbody></table>
     </td></tr></tbody></table></section>`;
     return;
   }
@@ -1246,7 +1294,8 @@ function renderSheets(){
   const cell = (idx, cls) => {
     const r = rows[idx];
     if(!r) return `<td class="no${cls}"></td><td></td><td></td><td class="sg"></td>`;
-    return `<td class="no${cls}">${idx + 1}</td><td>${esc(r.role)}</td><td>${esc(nameOf(r))}</td><td class="sg">${signImg(r, rowH - 1)}</td>`;
+    const st = stText(S.recs[r.id]);
+    return `<td class="no${cls}">${idx + 1}</td><td>${esc(r.role)}</td><td>${esc(nameOf(r))}</td><td class="sg">${st ? esc(st) : signImg(r, rowH - 1)}</td>`;
   };
   const when = [fmtDate(t.due), t.time].filter(Boolean).join(' ');
   let out = '';
