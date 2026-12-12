@@ -93,6 +93,16 @@
   .mrow{min-width:0}
   .mrow .badge{flex:none}
   .mine h3{margin:12px 0 6px}
+  .mfold{margin-top:12px}
+  .mfold>summary{cursor:pointer;font-weight:700;font-size:.95rem;list-style:none;display:flex;align-items:center;gap:6px;padding:6px 8px;margin:0 -8px 6px;border-radius:8px}
+  .mfold>summary::-webkit-details-marker{display:none}
+  .mfold>summary::before{content:'▸';color:var(--sub);font-size:.8rem;transition:transform .15s}
+  .mfold[open]>summary::before{transform:rotate(90deg)}
+  .mfold>summary:hover{background:#f1f4f8}
+  .mfold>summary b{color:var(--accent-dark)}
+  .mfold .warnt{color:var(--warn);font-weight:700;font-size:.85rem}
+  .mrow.fin{opacity:.5}
+  .mrow.fin:hover{opacity:.85}
   .logo-prev{width:72px;height:72px;border:1px dashed var(--line);border-radius:10px;display:grid;place-items:center;background:#fff;color:var(--sub);font-size:.8rem;overflow:hidden}
   .logo-prev img{max-width:100%;max-height:100%;object-fit:contain}
   .sitelinks{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
@@ -574,17 +584,23 @@ async function findMine(name){
   });
   done.sort((a, b) => (b.miss.length ? 1 : 0) - (a.miss.length ? 1 : 0));
   const partial = done.filter(x => x.miss.length).length;
-  const item = ({ t, r, miss, st }) => `<li><a class="mrow ${isOnline(t) ? 'on' : 'off'}" href="#t/${esc(t.id)}/${esc(r.id)}" title="${esc([t.title, r.role].filter(Boolean).join(' / '))}">
+  const item = ({ t, r, miss, st }) => `<li><a class="mrow ${isOnline(t) ? 'on' : 'off'}${done.some(x => x.t === t && x.r === r) && !miss.length ? ' fin' : ''}" href="#t/${esc(t.id)}/${esc(r.id)}" title="${esc([t.title, r.role].filter(Boolean).join(' / '))}">
       <span class="mt">${esc(t.title)}</span>
       ${st ? `<span class="badge na" title="${esc(st)}">${esc(st.replace(/\(.*$/, ''))}</span>` : ''}
       ${miss.length ? `<span class="badge warn" title="아직 입력하지 않은 칸: ${esc(miss.map(fieldLabel).join(', '))}">미입력 ${miss.length}칸</span>` : ''}
       <span class="badge ${isOnline(t) ? 'on' : 'off'}">${isOnline(t) ? '온라인' : '대면'}</span></a></li>`;
   const blank = unknown.filter(t => (t.rows || []).some(r => !r.name && !(r.id in t.done)));
   const none = '<p class="muted small" style="margin:0">없습니다.</p>';
+  /* 접기: 펼침 상태를 브라우저에 기억한다. 처음에는 「아직 기록하지 않은 연수」만 펼친다 */
+  let fold = {}; try{ fold = JSON.parse(localStorage.getItem('mineFold') || '{}'); }catch(_){}
+  const open = (k, def) => (k in fold ? fold[k] : def) ? 'open' : '';
   box.innerHTML = `
-    <h3 class="mine-sum">아직 기록하지 않은 연수 ${todo.length}건</h3>${todo.length ? `<ul class="list">${todo.map(item).join('')}</ul>` : none}
-    <h3>기록한 연수 ${done.length}건${partial ? ` (덜 입력 ${partial}건)` : ''}</h3>${done.length ? `<ul class="list">${done.map(item).join('')}</ul>` : none}
+    <details class="mfold" data-k="todo" ${open('todo', true)}><summary class="mine-sum"><span>아직 기록하지 않은 연수 <b>${todo.length}</b>건</span></summary>${todo.length ? `<ul class="list">${todo.map(item).join('')}</ul>` : none}</details>
+    <details class="mfold" data-k="done" ${open('done', false)}><summary><span>기록한 연수 <b>${done.length}</b>건</span>${partial ? `<span class="warnt">(덜 입력 ${partial}건)</span>` : ''}</summary>${done.length ? `<ul class="list">${done.map(item).join('')}</ul>` : none}</details>
     ${blank.length ? `<p class="muted small" style="margin:10px 0 0" title="${esc(blank.map(t => t.title).join(', '))}">이름이 빈 줄이 있어 대상인지 알 수 없는 연수 ${blank.length}건</p>` : ''}`;
+  box.querySelectorAll('details.mfold').forEach(d => d.addEventListener('toggle', () => {
+    fold[d.dataset.k] = d.open; try{ localStorage.setItem('mineFold', JSON.stringify(fold)); }catch(_){}
+  }));
 }
 
 /* ───────── 연수 등록 / 정보 수정 ───────── */
